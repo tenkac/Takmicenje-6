@@ -22,11 +22,11 @@ export interface JokerGrant {
 const ADMIN_EMAIL = "vladoadmin@takmicenje.com";
 
 const LEADER_SONGS: Record<string, { song: string; icon: string }> = {
-  "Vlado": { song: "/Music/vlado.mp3", icon: "/Avatars/vlado.webp" },
+  "Vlado": { song: "/Music/vlado2.mp3", icon: "/Avatars/vlado.webp" },
   "Fika":  { song: "/Music/fika1.mp3", icon: "/Avatars/fika.webp" },
   "Labud": { song: "/Music/labud.mp3", icon: "/Avatars/labud.webp" },
-  "Ilija": { song: "/Music/ilija.mp3", icon: "/Avatars/ilija.webp" },
-  "Dzoni": { song: "/Music/dzoni.mp3", icon: "/Avatars/dzoni.webp" },
+  "Ilija": { song: "/Music/ilija1.mp3", icon: "/Avatars/ilija.webp" },
+  "Dzoni": { song: "/Music/dzoni1.mp3", icon: "/Avatars/dzoni.webp" },
 };
 
 // 12 EU stars arranged evenly on a circle (30° intervals)

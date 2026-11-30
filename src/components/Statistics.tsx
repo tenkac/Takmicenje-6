@@ -700,7 +700,7 @@ export default function Statistics({ allBets, onBack }: Props) {
                 <div className="mb-4 flex justify-between items-center">
                   <div>
                     <h3 className="text-[10px] font-black uppercase tracking-[0.25em] text-yellow-300/70">🎲 Kumulativni Bodovi</h3>
-                    <p className="text-lg font-black uppercase italic tracking-tighter leading-none mt-0.5">Trka za titulu</p>
+                    <p className="text-lg font-black uppercase tracking-tighter leading-none mt-0.5">Minimalac</p>
                   </div>
                   <button
                     onClick={() => setIsFullscreen(true)}
