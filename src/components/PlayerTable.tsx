@@ -111,7 +111,7 @@ function getTicketSummary(row: any, hasJokerGrant = false) {
     }
   }
 
-  const fakeTax = parseFloat(((ticketState === 'win' ? earnedPoints : potentialOdds) * 0.21).toFixed(2));
+  const fakeTax = parseFloat(((ticketState === 'win' ? earnedPoints : potentialOdds) * 0.10).toFixed(2));
 
   return {
     hasAnyPick,
@@ -1026,7 +1026,7 @@ export default function PlayerTable({
                                     </div>
                                     {(ticketState === 'win' ? earnedPoints : potentialOdds) > 0 && (
                                       <span className="text-[8px] font-bold uppercase tracking-wider text-white/30 tabular-nums mt-0.5">
-                                        Porez (21%): -{fakeTax.toFixed(2)} pts
+                                        Porez (10%): -{fakeTax.toFixed(2)} pts
                                       </span>
                                     )}
                                   </div>
@@ -1199,7 +1199,7 @@ export default function PlayerTable({
                               )}
                               {displayOdds > 0 && (
                                 <span className="text-[8px] font-bold text-white/30 tabular-nums mt-0.5">
-                                  Porez (21%): -{fakeTax.toFixed(2)} pts
+                                  Porez (10%): -{fakeTax.toFixed(2)} pts
                                 </span>
                               )}
                             </div>
