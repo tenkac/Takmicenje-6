@@ -9,7 +9,8 @@ import PullToRefresh from "../components/PullToRefresh";
 import dynamic from "next/dynamic";
 import { supabase } from "../lib/supabase";
 
-const Statistics = dynamic(() => import("../components/Statistics"), { ssr: false });
+const loadStatistics = () => import("../components/Statistics");
+const Statistics = dynamic(loadStatistics, { ssr: false });
 
 type AppView = "landing" | "leaderboard" | "tables" | "statistics" | "admin";
 
@@ -101,6 +102,7 @@ function writeAutoplayPref(enabled: boolean): void {
 
 export default function BettingApp() {
   const [currentView, setCurrentView] = useState<AppView>("landing");
+  const [visitedViews, setVisitedViews] = useState<Set<AppView>>(() => new Set(["landing"]));
   const [activePlayer, setActivePlayer] = useState<string>("Vlado");
   const [allBets, setAllBets] = useState<AllPlayersData>({
     Vlado: [], Fika: [], Labud: [], Ilija: [], Dzoni: [],
@@ -118,17 +120,35 @@ export default function BettingApp() {
   const [jokerSaving, setJokerSaving] = useState(false);
 
   // 🎵 LIFTED LEADER AUDIO + CACHED LEADER STATE (plays continuously across app)
-  const [isLeaderMusicPlaying, setIsLeaderMusicPlaying] = useState(false);
-  const [cachedLeader, setCachedLeader] = useState<string | null>(null);
-
   const leaderAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const hasAttemptedStartupPlayRef = useRef(false);
   const isPausedByUserRef = useRef(false);
+  const [isLeaderMusicPlaying, setIsLeaderMusicPlaying] = useState(false);
+  const [cachedLeader, setCachedLeader] = useState<string | null>(null);
 
   const viewHistory = useRef<AppView[]>(["landing"]);
 
   const isAdmin = session?.user?.email === ADMIN_EMAIL;
+
+  // Track every visited view once so switching back renders immediately
+  useEffect(() => {
+    setVisitedViews(prev => {
+      if (prev.has(currentView)) return prev;
+      const next = new Set(prev);
+      next.add(currentView);
+      return next;
+    });
+  }, [currentView]);
+
+  // Preload Statistics chunk after initial render so first open has zero bundle wait
+  useEffect(() => {
+    if (appLoading) return;
+    const timer = setTimeout(() => {
+      void loadStatistics();
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [appLoading]);
 
   // Hydrate cached #1 leader on mount
   useEffect(() => {
@@ -211,6 +231,7 @@ export default function BettingApp() {
     const meta = LEADER_SONGS[target];
     if (!meta?.song) return;
 
+    isPausedByUserRef.current = false;
     setCachedLeader(target);
     writeCachedLeader(target);
     writeAutoplayPref(true);
@@ -256,7 +277,6 @@ export default function BettingApp() {
 
     if (!readAutoplayPref()) return;
 
-    // 👇 Put onFirstGesture right here in the .catch() fallback
     const onFirstGesture = () => {
       window.removeEventListener("touchend", onFirstGesture);
       window.removeEventListener("pointerdown", onFirstGesture);
@@ -287,50 +307,12 @@ export default function BettingApp() {
     if (isLeaderMusicPlaying) {
       leaderAudioRef.current?.pause();
       setIsLeaderMusicPlaying(false);
+      isPausedByUserRef.current = true;
       writeAutoplayPref(false);
     } else {
       playLeaderMusic();
     }
   }, [isLeaderMusicPlaying, playLeaderMusic]);
-
-  // On app start / refresh, prepare the cached leader's anthem and attempt playback
-  useEffect(() => {
-    if (hasAttemptedStartupPlayRef.current) return;
-    const savedLeader = readCachedLeader();
-    if (!savedLeader) return;
-    const meta = LEADER_SONGS[savedLeader];
-    if (!meta?.song) return;
-
-    hasAttemptedStartupPlayRef.current = true;
-    setCachedLeader(savedLeader);
-
-    const audio = new Audio(meta.song);
-    audio.loop = true;
-    audio.volume = 0.7;
-    (audio as any).playsInline = true;
-    audio.onended = () => setIsLeaderMusicPlaying(false);
-    leaderAudioRef.current = audio;
-    syncMediaMetadata(savedLeader);
-
-    if (!readAutoplayPref()) return;
-
-    audio
-      .play()
-      .then(() => setIsLeaderMusicPlaying(true))
-      .catch(() => {
-        // Browser blocked unmuted autoplay on refresh; resume on first tap anywhere
-        setIsLeaderMusicPlaying(false);
-        const onFirstGesture = () => {
-          if (isPausedByUserRef.current || !leaderAudioRef.current) return;
-          unlockIosMediaChannel();
-          leaderAudioRef.current
-            .play()
-            .then(() => setIsLeaderMusicPlaying(true))
-            .catch(() => setIsLeaderMusicPlaying(false));
-        };
-        window.addEventListener("pointerdown", onFirstGesture, { once: true, passive: true });
-      });
-  }, [syncMediaMetadata]);
 
   // If the #1 leader changes while music is already playing, seamlessly switch to the new leader's song
   useEffect(() => {
@@ -346,24 +328,25 @@ export default function BettingApp() {
     }
   }, [effectiveLeaderName, isLeaderMusicPlaying, syncMediaMetadata]);
 
-  const navigateToView = (nextView: AppView) => {
+  const navigateToView = useCallback((nextView: AppView) => {
     if (nextView === "admin" && !isAdmin) return;
 
     if (nextView === "leaderboard" && effectiveLeaderName) {
       setCachedLeader(effectiveLeaderName);
       writeCachedLeader(effectiveLeaderName);
-      if (!isLeaderMusicPlaying) {
+      if (!isLeaderMusicPlaying && !isPausedByUserRef.current) {
         playLeaderMusic(effectiveLeaderName);
       }
     }
 
-    if (currentView !== nextView) {
-      viewHistory.current.push(currentView);
-      setCurrentView(nextView);
-    }
-  };
+    setCurrentView(prev => {
+      if (prev === nextView) return prev;
+      viewHistory.current.push(prev);
+      return nextView;
+    });
+  }, [isAdmin, effectiveLeaderName, isLeaderMusicPlaying, playLeaderMusic]);
 
-  const navigateBack = () => {
+  const navigateBack = useCallback(() => {
     if (viewHistory.current.length > 0) {
       const prev = viewHistory.current.pop();
       if (prev) {
@@ -372,7 +355,7 @@ export default function BettingApp() {
     } else {
       setCurrentView("landing");
     }
-  };
+  }, []);
 
   // Pre-cache all leader anthems in Cache Storage
   useEffect(() => {
@@ -611,27 +594,29 @@ export default function BettingApp() {
     return emailPrefix.charAt(0).toUpperCase() + emailPrefix.slice(1).toLowerCase();
   };
 
-  const handleMyPicksTabClick = async () => {
+  // Optimistic view switch first, background sync after
+  const handleMyPicksTabClick = useCallback(() => {
     const myName = getLoggedInPlayerName();
     setActivePlayer(myName);
-    await fetchBetsData();
     navigateToView("tables");
-  };
+    void fetchBetsData();
+  }, [navigateToView, session]);
 
-  const handleLeaderboardTabClick = async () => {
+  const handleLeaderboardTabClick = useCallback(() => {
     if (effectiveLeaderName) {
       setCachedLeader(effectiveLeaderName);
       writeCachedLeader(effectiveLeaderName);
-      if (!isLeaderMusicPlaying) {
+      if (!isLeaderMusicPlaying && !isPausedByUserRef.current) {
         playLeaderMusic(effectiveLeaderName);
       }
     }
-    await fetchBetsData();
-    if (currentView !== "leaderboard") {
-      viewHistory.current.push(currentView);
-      setCurrentView("leaderboard");
-    }
-  };
+    setCurrentView(prev => {
+      if (prev === "leaderboard") return prev;
+      viewHistory.current.push(prev);
+      return "leaderboard";
+    });
+    void fetchBetsData();
+  }, [effectiveLeaderName, isLeaderMusicPlaying, playLeaderMusic]);
 
   if (appLoading) return (
     <div
@@ -694,7 +679,7 @@ export default function BettingApp() {
                 key={p}
                 type="button"
                 onClick={() => setJokerPlayer(p)}
-                className={`py-2 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all cursor-pointer ${
+                className={`py-2 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all touch-manipulation cursor-pointer ${
                   jokerPlayer === p
                     ? "bg-yellow-400 text-[#020a24] border-yellow-300 shadow-md"
                     : "bg-black/40 text-white/60 border-white/10 hover:text-white"
@@ -722,7 +707,7 @@ export default function BettingApp() {
         <button
           type="submit"
           disabled={jokerSaving}
-          className="w-full h-[42px] rounded-xl font-black text-xs uppercase tracking-[0.2em] text-[#020a24] transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer"
+          className="w-full h-[42px] rounded-xl font-black text-xs uppercase tracking-[0.2em] text-[#020a24] transition-all hover:brightness-110 active:scale-[0.98] touch-manipulation cursor-pointer"
           style={{ background: "linear-gradient(135deg, #ffcc00 0%, #eab308 100%)" }}
         >
           {jokerSaving ? "Čuvanje..." : `🃏 ODOBRI 3. PAR ZA ${jokerPlayer.toUpperCase()}`}
@@ -755,7 +740,7 @@ export default function BettingApp() {
               </div>
               <button
                 onClick={() => handleRevokeJoker(g)}
-                className="px-2.5 py-1 rounded-lg bg-red-500/15 border border-red-400/30 text-red-300 text-[9px] font-black uppercase tracking-wider cursor-pointer hover:bg-red-500 hover:text-white transition-all"
+                className="px-2.5 py-1 rounded-lg bg-red-500/15 border border-red-400/30 text-red-300 text-[9px] font-black uppercase tracking-wider touch-manipulation cursor-pointer hover:bg-red-500 hover:text-white transition-all"
               >
                 Ukloni
               </button>
@@ -766,12 +751,15 @@ export default function BettingApp() {
     </div>
   );
 
-  const renderTabShell = () => {
-    switch (currentView) {
-      case "landing":
-        return <LandingPage onNavigate={navigateToView} />;
-      case "leaderboard":
-        return (
+  // Keep visited tabs mounted via `hidden` so switching back is instantaneous
+  const renderTabShell = () => (
+    <>
+      <div className={currentView === "landing" ? "block" : "hidden"}>
+        <LandingPage onNavigate={navigateToView} />
+      </div>
+
+      {visitedViews.has("leaderboard") && (
+        <div className={currentView === "leaderboard" ? "block" : "hidden"}>
           <Leaderboard
             allBets={allBets}
             isPlaying={isLeaderMusicPlaying}
@@ -781,14 +769,11 @@ export default function BettingApp() {
               navigateToView("tables");
             }}
           />
-        );
-      case "statistics":
-        return <Statistics allBets={allBets} onBack={navigateBack} />;
-      case "admin":
-        return isAdmin ? renderAdminPanel() : <LandingPage onNavigate={navigateToView} />;
-      case "tables":
-      default:
-        return (
+        </div>
+      )}
+
+      {visitedViews.has("tables") && (
+        <div className={currentView === "tables" ? "block" : "hidden"}>
           <PlayerTable
             allBets={allBets}
             activePlayer={activePlayer}
@@ -800,9 +785,22 @@ export default function BettingApp() {
             setSelectedDate={setSelectedDate}
             jokerGrants={jokerGrants}
           />
-        );
-    }
-  };
+        </div>
+      )}
+
+      {visitedViews.has("statistics") && (
+        <div className={currentView === "statistics" ? "block" : "hidden"}>
+          <Statistics allBets={allBets} onBack={navigateBack} />
+        </div>
+      )}
+
+      {isAdmin && visitedViews.has("admin") && (
+        <div className={currentView === "admin" ? "block" : "hidden"}>
+          {renderAdminPanel()}
+        </div>
+      )}
+    </>
+  );
 
   const navItems: { id: AppView; label: string; icon: string; onClick: () => void }[] = [
     { id: "tables",      label: "Tabele",     icon: "📝", onClick: handleMyPicksTabClick },
@@ -828,7 +826,7 @@ export default function BettingApp() {
 
       {/* ── EURO MODEL NAVIGATION BAR (Bottom on Mobile / Left Sidebar on Desktop) ── */}
       <nav
-        className="fixed bottom-0 left-0 right-0 pt-2 pb-[calc(env(safe-area-inset-bottom)+18px)] backdrop-blur-2xl flex justify-around items-center z-[999] px-2 w-full max-w-full overflow-hidden touch-none md:top-0 md:bottom-0 md:left-0 md:right-auto md:w-60 md:h-screen md:flex-col md:justify-start md:items-stretch md:pt-8 md:px-4 md:gap-2 md:pb-8"
+        className="fixed bottom-0 left-0 right-0 pt-2 pb-[calc(env(safe-area-inset-bottom)+18px)] backdrop-blur-2xl flex justify-around items-center z-[999] px-2 w-full max-w-full overflow-hidden md:top-0 md:bottom-0 md:left-0 md:right-auto md:w-60 md:h-screen md:flex-col md:justify-start md:items-stretch md:pt-8 md:px-4 md:gap-2 md:pb-8"
         style={{
           background: 'linear-gradient(180deg, rgba(1, 14, 48, 0.94) 0%, rgba(2, 10, 36, 0.97) 100%)',
           borderTop: '1px solid rgba(255, 204, 0, 0.18)',
@@ -875,8 +873,9 @@ export default function BettingApp() {
           return (
             <button
               key={item.id}
+              type="button"
               onClick={item.onClick}
-              className={`relative flex flex-col items-center justify-center flex-1 min-w-0 h-12 rounded-xl transition-all active:scale-90 cursor-pointer md:flex-row md:justify-start md:flex-initial md:h-12 md:px-4 md:active:scale-95 ${
+              className={`relative flex flex-col items-center justify-center flex-1 min-w-0 h-12 rounded-xl transition-all touch-manipulation active:scale-90 cursor-pointer md:flex-row md:justify-start md:flex-initial md:h-12 md:px-4 md:active:scale-95 ${
                 isActive
                   ? "text-yellow-300 font-black scale-105 md:scale-100"
                   : "text-white/45 font-bold hover:text-white/85 md:text-white/60 md:hover:bg-white/[0.04] md:hover:text-white"
