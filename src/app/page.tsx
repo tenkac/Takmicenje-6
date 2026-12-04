@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { AllPlayersData, Match, BettingRow, EMPTY_MATCH, PLAYERS } from "../types";
 import LandingPage from "../components/LandingPage";
 import Leaderboard from "../components/Leaderboard";
@@ -20,11 +20,13 @@ export interface JokerGrant {
 }
 
 const ADMIN_EMAIL = "vladoadmin@takmicenje.com";
+const CACHED_LEADER_KEY = "takmicenje6_cached_leader";
+const AUTOPLAY_PREF_KEY = "takmicenje6_leader_music_enabled";
 
 const LEADER_SONGS: Record<string, { song: string; icon: string }> = {
   "Vlado": { song: "/Music/vlado3.mp3", icon: "/Avatars/vlado.webp" },
-  "Fika":  { song: "/Music/fika1.mp3", icon: "/Avatars/fika.webp" },
-  "Labud": { song: "/Music/labud.mp3", icon: "/Avatars/labud.webp" },
+  "Fika":  { song: "/Music/fika1.mp3",  icon: "/Avatars/fika.webp" },
+  "Labud": { song: "/Music/labud.mp3",  icon: "/Avatars/labud.webp" },
   "Ilija": { song: "/Music/ilija1.mp3", icon: "/Avatars/ilija.webp" },
   "Dzoni": { song: "/Music/dzoni1.mp3", icon: "/Avatars/dzoni.webp" },
 };
@@ -57,6 +59,46 @@ function calculateRowScore(row: BettingRow): number {
   return parseFloat((sortedByOdds[0].odds * sortedByOdds[1].odds).toFixed(2));
 }
 
+function readCachedLeader(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(CACHED_LEADER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedLeader(leaderName: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (leaderName) {
+      window.localStorage.setItem(CACHED_LEADER_KEY, leaderName);
+    } else {
+      window.localStorage.removeItem(CACHED_LEADER_KEY);
+    }
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
+function readAutoplayPref(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(AUTOPLAY_PREF_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function writeAutoplayPref(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(AUTOPLAY_PREF_KEY, enabled ? "true" : "false");
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export default function BettingApp() {
   const [currentView, setCurrentView] = useState<AppView>("landing");
   const [activePlayer, setActivePlayer] = useState<string>("Vlado");
@@ -75,14 +117,24 @@ export default function BettingApp() {
   const [jokerDate, setJokerDate] = useState<string>(new Date().toLocaleDateString("en-CA"));
   const [jokerSaving, setJokerSaving] = useState(false);
 
-  // 🎵 LIFTED LEADER AUDIO STATE (iOS PWA gesture-safe)
+  // 🎵 LIFTED LEADER AUDIO + CACHED LEADER STATE (plays continuously across app)
   const leaderAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const hasAttemptedStartupPlayRef = useRef(false);
   const [isLeaderMusicPlaying, setIsLeaderMusicPlaying] = useState(false);
+  const [cachedLeader, setCachedLeader] = useState<string | null>(null);
 
   const viewHistory = useRef<AppView[]>(["landing"]);
 
   const isAdmin = session?.user?.email === ADMIN_EMAIL;
+
+  // Hydrate cached #1 leader on mount
+  useEffect(() => {
+    const saved = readCachedLeader();
+    if (saved) {
+      setCachedLeader(saved);
+    }
+  }, []);
 
   const unlockIosMediaChannel = () => {
     try {
@@ -129,20 +181,37 @@ export default function BettingApp() {
     return topScore > 0 ? { name: topPlayer, score: topScore } : null;
   }, [allBets]);
 
-  const stopLeaderMusic = () => {
-    if (leaderAudioRef.current) {
-      leaderAudioRef.current.pause();
-      leaderAudioRef.current.currentTime = 0;
+  // Keep cached leader in state + localStorage whenever live leader is known
+  useEffect(() => {
+    if (currentLeader?.name) {
+      setCachedLeader(currentLeader.name);
+      writeCachedLeader(currentLeader.name);
     }
-    setIsLeaderMusicPlaying(false);
-  };
+  }, [currentLeader]);
 
-  const playLeaderMusic = (leaderName?: string) => {
-    const target = leaderName || currentLeader?.name;
+  const effectiveLeaderName = currentLeader?.name || cachedLeader;
+
+  const syncMediaMetadata = useCallback((leaderName: string) => {
+    const meta = LEADER_SONGS[leaderName];
+    if (!meta) return;
+    if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: `Himna Lidera · ${leaderName}`,
+        artist: "Euro Model · Takmičenje",
+        artwork: [{ src: meta.icon, sizes: "256x256", type: "image/webp" }],
+      });
+    }
+  }, []);
+
+  const playLeaderMusic = useCallback((leaderName?: string) => {
+    const target = leaderName || effectiveLeaderName;
     if (!target) return;
     const meta = LEADER_SONGS[target];
     if (!meta?.song) return;
 
+    setCachedLeader(target);
+    writeCachedLeader(target);
+    writeAutoplayPref(true);
     unlockIosMediaChannel();
 
     if (!leaderAudioRef.current) {
@@ -153,38 +222,79 @@ export default function BettingApp() {
       leaderAudioRef.current.onended = () => setIsLeaderMusicPlaying(false);
     } else if (!leaderAudioRef.current.src.endsWith(meta.song)) {
       leaderAudioRef.current.src = meta.song;
+      leaderAudioRef.current.load();
     }
 
-    if ("mediaSession" in navigator) {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: `Himna Lidera · ${target}`,
-        artist: "Euro Model · Podijum",
-        artwork: [{ src: meta.icon, sizes: "256x256", type: "image/webp" }],
-      });
-    }
+    syncMediaMetadata(target);
 
     leaderAudioRef.current
       .play()
       .then(() => setIsLeaderMusicPlaying(true))
       .catch(() => setIsLeaderMusicPlaying(false));
-  };
+  }, [effectiveLeaderName, syncMediaMetadata]);
 
-  const toggleLeaderMusic = () => {
+  // On app start / refresh, prepare the cached leader's anthem and attempt playback
+  useEffect(() => {
+    if (hasAttemptedStartupPlayRef.current) return;
+    const savedLeader = readCachedLeader();
+    if (!savedLeader) return;
+    const meta = LEADER_SONGS[savedLeader];
+    if (!meta?.song) return;
+
+    hasAttemptedStartupPlayRef.current = true;
+    setCachedLeader(savedLeader);
+
+    const audio = new Audio(meta.song);
+    audio.loop = true;
+    audio.volume = 0.7;
+    (audio as any).playsInline = true;
+    audio.onended = () => setIsLeaderMusicPlaying(false);
+    leaderAudioRef.current = audio;
+    syncMediaMetadata(savedLeader);
+
+    // If the user previously enabled music, attempt immediate start on load/refresh;
+    // browsers may still block unmuted autoplay until the next user gesture.
+    if (readAutoplayPref()) {
+      audio
+        .play()
+        .then(() => setIsLeaderMusicPlaying(true))
+        .catch(() => setIsLeaderMusicPlaying(false));
+    }
+  }, [syncMediaMetadata]);
+
+  const toggleLeaderMusic = useCallback(() => {
     if (isLeaderMusicPlaying) {
       leaderAudioRef.current?.pause();
       setIsLeaderMusicPlaying(false);
+      writeAutoplayPref(false);
     } else {
       playLeaderMusic();
     }
-  };
+  }, [isLeaderMusicPlaying, playLeaderMusic]);
+
+  // If the #1 leader changes while music is already playing, seamlessly switch to the new leader's song
+  useEffect(() => {
+    if (!isLeaderMusicPlaying || !effectiveLeaderName) return;
+    const meta = LEADER_SONGS[effectiveLeaderName];
+    if (!meta?.song || !leaderAudioRef.current) return;
+
+    if (!leaderAudioRef.current.src.endsWith(meta.song)) {
+      leaderAudioRef.current.src = meta.song;
+      leaderAudioRef.current.load();
+      syncMediaMetadata(effectiveLeaderName);
+      leaderAudioRef.current.play().catch(() => setIsLeaderMusicPlaying(false));
+    }
+  }, [effectiveLeaderName, isLeaderMusicPlaying, syncMediaMetadata]);
 
   const navigateToView = (nextView: AppView) => {
     if (nextView === "admin" && !isAdmin) return;
 
-    if (nextView === "leaderboard") {
-      playLeaderMusic();
-    } else {
-      stopLeaderMusic();
+    if (nextView === "leaderboard" && effectiveLeaderName) {
+      setCachedLeader(effectiveLeaderName);
+      writeCachedLeader(effectiveLeaderName);
+      if (!isLeaderMusicPlaying) {
+        playLeaderMusic(effectiveLeaderName);
+      }
     }
 
     if (currentView !== nextView) {
@@ -197,12 +307,9 @@ export default function BettingApp() {
     if (viewHistory.current.length > 0) {
       const prev = viewHistory.current.pop();
       if (prev) {
-        if (prev === "leaderboard") playLeaderMusic();
-        else stopLeaderMusic();
         setCurrentView(prev);
       }
     } else {
-      stopLeaderMusic();
       setCurrentView("landing");
     }
   };
@@ -356,7 +463,6 @@ export default function BettingApp() {
     if (error) {
       alert("Greška pri dodjeli jokera: " + error.message);
     } else {
-      // Ensure the target player's row has match3 slot initialized if it already exists
       setAllBets(prev => {
         const rows = prev[jokerPlayer] ? [...prev[jokerPlayer]] : [];
         const idx = rows.findIndex(r => r.date === jokerDate);
@@ -453,7 +559,13 @@ export default function BettingApp() {
   };
 
   const handleLeaderboardTabClick = async () => {
-    playLeaderMusic();
+    if (effectiveLeaderName) {
+      setCachedLeader(effectiveLeaderName);
+      writeCachedLeader(effectiveLeaderName);
+      if (!isLeaderMusicPlaying) {
+        playLeaderMusic(effectiveLeaderName);
+      }
+    }
     await fetchBetsData();
     if (currentView !== "leaderboard") {
       viewHistory.current.push(currentView);

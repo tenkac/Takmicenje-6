@@ -44,6 +44,7 @@ interface PodiumItemProps {
 }
 
 const DICE_SRC = '/Kockabezzvijezda.webp';
+const CACHED_LEADER_KEY = 'takmicenje6_cached_leader';
 
 const PLAYER_THEMES: Record<string, PlayerTheme> = {
   "Vlado":  { text: "text-blue-500",   border: "border-blue-500",   icon: "/Avatars/vlado.webp",  hex: "#3b82f6" },
@@ -83,12 +84,36 @@ function EuStarRing({ className, style, fontSize = 9 }: { className?: string; st
   );
 }
 
+function readCachedLeader(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(CACHED_LEADER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedLeader(leaderName: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CACHED_LEADER_KEY, leaderName);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export default function Leaderboard({ allBets, onPlayerClick, isPlaying, onToggleMusic }: Props) {
   const [mounted, setMounted] = useState(false);
+  const [cachedLeader, setCachedLeader] = useState<string | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setMounted(true), 50);
     return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    const saved = readCachedLeader();
+    if (saved) setCachedLeader(saved);
   }, []);
 
   // Preload + decode the dice image so it doesn't pop in
@@ -154,6 +179,16 @@ export default function Leaderboard({ allBets, onPlayerClick, isPlaying, onToggl
   }, [allBets]);
 
   const [first, second, third, ...chasers] = playerStats;
+
+  // Cache whoever is #1 whenever the podium opens or updates
+  useEffect(() => {
+    if (first && first.score > 0) {
+      setCachedLeader(first.name);
+      writeCachedLeader(first.name);
+    }
+  }, [first]);
+
+  const displayLeaderName = (first && first.score > 0) ? first.name : cachedLeader;
 
   const gapTo = (
     target:    PlayerStat | undefined,
@@ -248,7 +283,7 @@ export default function Leaderboard({ allBets, onPlayerClick, isPlaying, onToggl
               </h1>
 
               {/* ── LEADER ANTHEM CONTROL PILL (SYNCED WITH page.tsx) ── */}
-              {first && first.score > 0 && (
+              {displayLeaderName && (
                 <button
                   type="button"
                   className="mt-3 inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-[0.2em] transition-all hover:brightness-110 active:scale-95 cursor-pointer"
@@ -264,7 +299,7 @@ export default function Leaderboard({ allBets, onPlayerClick, isPlaying, onToggl
                 >
                   <span className={isPlaying ? 'animate-bounce' : ''}>{isPlaying ? '🔊' : '🎵'}</span>
                   <span className="text-yellow-300">
-                    {isPlaying ? `Himna Lidera · ${first.name}` : `Pusti Himnu (${first.name})`}
+                    {isPlaying ? `Himna Lidera · ${displayLeaderName}` : `Pusti Himnu (${displayLeaderName})`}
                   </span>
                 </button>
               )}
