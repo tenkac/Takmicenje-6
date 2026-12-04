@@ -752,14 +752,12 @@ export default function BettingApp() {
   );
 
   // Keep visited tabs mounted via `hidden` so switching back is instantaneous
-  const renderTabShell = () => (
-    <>
-      <div className={currentView === "landing" ? "block" : "hidden"}>
-        <LandingPage onNavigate={navigateToView} />
-      </div>
-
-      {visitedViews.has("leaderboard") && (
-        <div className={currentView === "leaderboard" ? "block" : "hidden"}>
+  const renderTabShell = () => {
+    switch (currentView) {
+      case "landing":
+        return <LandingPage onNavigate={navigateToView} />;
+      case "leaderboard":
+        return (
           <Leaderboard
             allBets={allBets}
             isPlaying={isLeaderMusicPlaying}
@@ -769,11 +767,14 @@ export default function BettingApp() {
               navigateToView("tables");
             }}
           />
-        </div>
-      )}
-
-      {visitedViews.has("tables") && (
-        <div className={currentView === "tables" ? "block" : "hidden"}>
+        );
+      case "statistics":
+        return <Statistics allBets={allBets} onBack={navigateBack} />;
+      case "admin":
+        return isAdmin ? renderAdminPanel() : <LandingPage onNavigate={navigateToView} />;
+      case "tables":
+      default:
+        return (
           <PlayerTable
             allBets={allBets}
             activePlayer={activePlayer}
@@ -785,22 +786,9 @@ export default function BettingApp() {
             setSelectedDate={setSelectedDate}
             jokerGrants={jokerGrants}
           />
-        </div>
-      )}
-
-      {visitedViews.has("statistics") && (
-        <div className={currentView === "statistics" ? "block" : "hidden"}>
-          <Statistics allBets={allBets} onBack={navigateBack} />
-        </div>
-      )}
-
-      {isAdmin && visitedViews.has("admin") && (
-        <div className={currentView === "admin" ? "block" : "hidden"}>
-          {renderAdminPanel()}
-        </div>
-      )}
-    </>
-  );
+        );
+    }
+  };
 
   const navItems: { id: AppView; label: string; icon: string; onClick: () => void }[] = [
     { id: "tables",      label: "Tabele",     icon: "📝", onClick: handleMyPicksTabClick },
@@ -823,6 +811,7 @@ export default function BettingApp() {
       <PullToRefresh onRefresh={handleRefresh}>
         <div className="w-full h-full">{renderTabShell()}</div>
       </PullToRefresh>
+
 
       {/* ── EURO MODEL NAVIGATION BAR (Bottom on Mobile / Left Sidebar on Desktop) ── */}
       <nav
