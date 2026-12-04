@@ -123,6 +123,7 @@ export default function BettingApp() {
   const hasAttemptedStartupPlayRef = useRef(false);
   const [isLeaderMusicPlaying, setIsLeaderMusicPlaying] = useState(false);
   const [cachedLeader, setCachedLeader] = useState<string | null>(null);
+  const isPausedByUserRef = useRef(false);
 
   const viewHistory = useRef<AppView[]>(["landing"]);
 
@@ -271,6 +272,45 @@ export default function BettingApp() {
       playLeaderMusic();
     }
   }, [isLeaderMusicPlaying, playLeaderMusic]);
+
+  // On app start / refresh, prepare the cached leader's anthem and attempt playback
+  useEffect(() => {
+    if (hasAttemptedStartupPlayRef.current) return;
+    const savedLeader = readCachedLeader();
+    if (!savedLeader) return;
+    const meta = LEADER_SONGS[savedLeader];
+    if (!meta?.song) return;
+
+    hasAttemptedStartupPlayRef.current = true;
+    setCachedLeader(savedLeader);
+
+    const audio = new Audio(meta.song);
+    audio.loop = true;
+    audio.volume = 0.7;
+    (audio as any).playsInline = true;
+    audio.onended = () => setIsLeaderMusicPlaying(false);
+    leaderAudioRef.current = audio;
+    syncMediaMetadata(savedLeader);
+
+    if (!readAutoplayPref()) return;
+
+    audio
+      .play()
+      .then(() => setIsLeaderMusicPlaying(true))
+      .catch(() => {
+        // Browser blocked unmuted autoplay on refresh; resume on first tap anywhere
+        setIsLeaderMusicPlaying(false);
+        const onFirstGesture = () => {
+          if (isPausedByUserRef.current || !leaderAudioRef.current) return;
+          unlockIosMediaChannel();
+          leaderAudioRef.current
+            .play()
+            .then(() => setIsLeaderMusicPlaying(true))
+            .catch(() => setIsLeaderMusicPlaying(false));
+        };
+        window.addEventListener("pointerdown", onFirstGesture, { once: true, passive: true });
+      });
+  }, [syncMediaMetadata]);
 
   // If the #1 leader changes while music is already playing, seamlessly switch to the new leader's song
   useEffect(() => {
