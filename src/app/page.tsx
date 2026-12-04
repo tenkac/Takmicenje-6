@@ -118,11 +118,12 @@ export default function BettingApp() {
   const [jokerSaving, setJokerSaving] = useState(false);
 
   // 🎵 LIFTED LEADER AUDIO + CACHED LEADER STATE (plays continuously across app)
+  const [isLeaderMusicPlaying, setIsLeaderMusicPlaying] = useState(false);
+  const [cachedLeader, setCachedLeader] = useState<string | null>(null);
+
   const leaderAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const hasAttemptedStartupPlayRef = useRef(false);
-  const [isLeaderMusicPlaying, setIsLeaderMusicPlaying] = useState(false);
-  const [cachedLeader, setCachedLeader] = useState<string | null>(null);
   const isPausedByUserRef = useRef(false);
 
   const viewHistory = useRef<AppView[]>(["landing"]);
@@ -253,14 +254,33 @@ export default function BettingApp() {
     leaderAudioRef.current = audio;
     syncMediaMetadata(savedLeader);
 
-    // If the user previously enabled music, attempt immediate start on load/refresh;
-    // browsers may still block unmuted autoplay until the next user gesture.
-    if (readAutoplayPref()) {
-      audio
+    if (!readAutoplayPref()) return;
+
+    // 👇 Put onFirstGesture right here in the .catch() fallback
+    const onFirstGesture = () => {
+      window.removeEventListener("touchend", onFirstGesture);
+      window.removeEventListener("pointerdown", onFirstGesture);
+      if (isPausedByUserRef.current || !leaderAudioRef.current) return;
+      unlockIosMediaChannel();
+      leaderAudioRef.current
         .play()
         .then(() => setIsLeaderMusicPlaying(true))
         .catch(() => setIsLeaderMusicPlaying(false));
-    }
+    };
+
+    audio
+      .play()
+      .then(() => setIsLeaderMusicPlaying(true))
+      .catch(() => {
+        setIsLeaderMusicPlaying(false);
+        window.addEventListener("touchend", onFirstGesture, { passive: true });
+        window.addEventListener("pointerdown", onFirstGesture, { passive: true });
+      });
+
+    return () => {
+      window.removeEventListener("touchend", onFirstGesture);
+      window.removeEventListener("pointerdown", onFirstGesture);
+    };
   }, [syncMediaMetadata]);
 
   const toggleLeaderMusic = useCallback(() => {
