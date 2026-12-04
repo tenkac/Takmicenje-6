@@ -215,7 +215,7 @@ export default function Statistics({ allBets, onBack }: Props) {
       let maxLossStreak = 0;
       let currentLossCount = 0;
 
-      rows.forEach((row: any) => {
+        rows.forEach((row: any) => {
         const m1 = row.match1;
         const m2 = row.match2;
         const m3 = row.match3;
@@ -223,18 +223,19 @@ export default function Statistics({ allBets, onBack }: Props) {
 
         const hasJoker = Boolean(row.hasJoker || (m3 && m3.status !== 'empty'));
         const candidateSlots = hasJoker ? [m1, m2, m3 ?? { status: 'empty', odds: 0 }] : [m1, m2];
-        const filledSlots = candidateSlots.filter((m: any) => m && m.status !== 'empty');
+        const filledSlots = candidateSlots.filter(
+          (m: any) => m && m.status !== 'empty' && typeof m.odds === 'number' && m.odds > 0
+        );
         const expectedSlots = hasJoker ? 3 : 2;
 
-        if (filledSlots.length === expectedSlots) {
-          const aliveSorted = [...filledSlots]
-            .filter((m: any) => m.status === 'win' || m.status === 'pending')
-            .sort((a: any, b: any) => b.odds - a.odds);
+        // Every played ticket with >= 2 legs contributes its top-2 odds product (win, loss, or pending)
+        if (filledSlots.length >= 2) {
+          const topTwoPlayedOdds = [...filledSlots]
+            .map((m: any) => m.odds)
+            .sort((a: number, b: number) => b - a);
 
-          if (aliveSorted.length >= 2) {
-            totalTicketOddsPlayed += aliveSorted[0].odds * aliveSorted[1].odds;
-            playedTicketsCount++;
-          }
+          totalTicketOddsPlayed += topTwoPlayedOdds[0] * topTwoPlayedOdds[1];
+          playedTicketsCount++;
         }
 
         const isAllResolved =
